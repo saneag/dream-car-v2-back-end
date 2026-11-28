@@ -96,7 +96,7 @@ class PortTests(unittest.TestCase):
             up = next(call for call in run.call_args_list if call.args[0] == ['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '180'])
             self.assertEqual(up.kwargs['env']['FRONTEND_PORT'], '5001')
             self.assertEqual(up.kwargs['env']['BACKEND_PORT'], '5002')
-            tunnel.assert_called_once_with(5001)
+            tunnel.assert_not_called()
 
     def test_failed_build_keeps_running_application_and_tunnel_untouched(self):
         build = ['docker', 'compose', 'build', 'migrate', 'api', 'frontend']

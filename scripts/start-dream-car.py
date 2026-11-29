@@ -16,14 +16,28 @@ ROOT = Path(__file__).resolve().parent.parent
 TUNNEL_UNIT = 'dream-car-tunnel.service'
 
 
+def git_command(repository):
+    command = ['git', '-C', str(repository)]
+    owner = repository.stat().st_uid
+    if os.geteuid() == 0 and owner != 0:
+        command = ['runuser', '-u', pwd.getpwuid(owner).pw_name, '--', *command]
+    return command
+
+
+def build_environment():
+    commit = lambda repository: subprocess.check_output(
+        [*git_command(repository), 'rev-parse', '--short', 'HEAD'], text=True).strip()
+    return {**os.environ,
+            'GIT_COMMIT': commit(ROOT),
+            'FRONTEND_GIT_COMMIT': commit(ROOT.parent / 'dream-car-v2-front-end'),
+            'BUILT_AT': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+
+
 def pull_sources():
     repositories = [ROOT, ROOT.parent / 'dream-car-v2-front-end']
     commands = []
     for repository in repositories:
-        command = ['git', '-C', str(repository)]
-        owner = repository.stat().st_uid
-        if os.geteuid() == 0 and owner != 0:
-            command = ['runuser', '-u', pwd.getpwuid(owner).pw_name, '--', *command]
+        command = git_command(repository)
         dirty = subprocess.check_output(
             [*command, 'status', '--porcelain', '--untracked-files=no'], text=True)
         if dirty.strip():
@@ -130,10 +144,11 @@ def main():
     pull_sources()
     # Validate and build before stopping the current application.
     subprocess.run(['docker', 'compose', 'config', '--quiet'], check=True)
-    subprocess.run(['docker', 'compose', 'build', 'migrate', 'api', 'frontend'], check=True)
+    build_env = build_environment()
+    subprocess.run(['docker', 'compose', 'build', 'migrate', 'api', 'frontend'], env=build_env, check=True)
     subprocess.run(['docker', 'compose', 'stop', 'frontend', 'api'], check=True)
     frontend, backend = find_pair(args.base, docker_reserved_ports())
-    env = {**os.environ, 'FRONTEND_PORT': str(frontend), 'BACKEND_PORT': str(backend)}
+    env = {**build_env, 'FRONTEND_PORT': str(frontend), 'BACKEND_PORT': str(backend)}
     print(f'Starting frontend on {frontend}, backend on {backend}', flush=True)
     subprocess.run(['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '180'], env=env, check=True)
     # Nginx resolves the API container address at startup; refresh after recreation.

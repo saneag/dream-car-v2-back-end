@@ -9,6 +9,7 @@ dotenv.config();
 
 import { CarsController, UserController } from './controllers/index.js';
 import { checkAuth, handleValidationErrors } from './utils/index.js';
+import { getVersion } from './utils/version.js';
 import {
     createCarValidation,
     loginValidation,
@@ -17,6 +18,8 @@ import {
 
 const app = express();
 
+app.use(cors());
+
 app.get('/health', async (_, res) => {
     try {
         await pool.query('SELECT 1');
@@ -24,6 +27,10 @@ app.get('/health', async (_, res) => {
     } catch {
         res.status(503).json({ status: 'unavailable' });
     }
+});
+
+app.get('/version', (_, res) => {
+    res.json(getVersion());
 });
 
 const storage = multer.diskStorage({
@@ -41,7 +48,6 @@ const storage = multer.diskStorage({
 const upload = multer({ storage });
 
 app.use(express.json());
-app.use(cors());
 app.use('/uploads', express.static('uploads'));
 
 app.post(

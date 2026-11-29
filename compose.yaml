@@ -9,7 +9,11 @@ services:
     networks: [home-apps]
     restart: 'no'
   api:
-    build: .
+    build:
+      context: .
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+        BUILT_AT: ${BUILT_AT:-}
     restart: unless-stopped
     environment:
       DATABASE_URL: ${DATABASE_URL:?required}
@@ -33,7 +37,11 @@ services:
       timeout: 5s
       retries: 12
   frontend:
-    build: ../dream-car-v2-front-end
+    build:
+      context: ../dream-car-v2-front-end
+      args:
+        GIT_COMMIT: ${FRONTEND_GIT_COMMIT:-unknown}
+        BUILT_AT: ${BUILT_AT:-}
     restart: unless-stopped
     depends_on:
       api:

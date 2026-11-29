@@ -92,6 +92,10 @@ sudo docker compose logs --tail=50 api
 sudo journalctl -u dream-car-tunnel -b --no-pager
 ```
 
+The launcher passes each checkout's short commit (`GIT_COMMIT`,
+`FRONTEND_GIT_COMMIT`) and a UTC `BUILT_AT` to the Compose build. The public
+`/version` page shows both parts, and the API serves `/api/version`.
+
 Check the public page, `/api/health` (200), `/api/auth/me` (403 without a token),
 and `/api/cars?page=1&limit=12&sortBy=brand&sortOrder=1` (migrated records).
 Verify representative `/api/uploads/...` images. Nginx strips `/api/` and uses

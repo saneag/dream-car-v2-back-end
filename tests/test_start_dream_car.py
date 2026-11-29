@@ -98,12 +98,22 @@ class PortTests(unittest.TestCase):
             self.assertEqual(up.kwargs['env']['BACKEND_PORT'], '5002')
             tunnel.assert_not_called()
 
+    def test_build_receives_commits_and_utc_build_time(self):
+        with patch.object(launcher.subprocess, 'check_output', side_effect=['abc1234\n', 'def5678\n']), \
+                patch.object(launcher.Path, 'stat', return_value=SimpleNamespace(st_uid=1000)), \
+                patch.object(launcher.os, 'geteuid', return_value=1000):
+            env = launcher.build_environment()
+        self.assertEqual(env['GIT_COMMIT'], 'abc1234')
+        self.assertEqual(env['FRONTEND_GIT_COMMIT'], 'def5678')
+        self.assertRegex(env['BUILT_AT'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+
     def test_failed_build_keeps_running_application_and_tunnel_untouched(self):
         build = ['docker', 'compose', 'build', 'migrate', 'api', 'frontend']
         with patch.object(launcher.sys, 'argv', ['start-dream-car.py']), \
                 patch.object(launcher.Path, 'is_file', return_value=True), \
                 patch.object(launcher.os, 'chdir'), \
                 patch.object(launcher, 'pull_sources'), \
+                patch.object(launcher, 'build_environment', return_value={}), \
                 patch.object(launcher, 'start_tunnel') as tunnel, \
                 patch.object(launcher.subprocess, 'run', side_effect=[
                     None, launcher.subprocess.CalledProcessError(1, build),

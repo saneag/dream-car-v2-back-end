@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start Dream Car on paired host ports: 5000/5001, then 5001/5002, etc."""
+"""Start Dream Car on fixed host ports: frontend 5004, api 5005."""
 import argparse
 import json
 import os
@@ -14,6 +14,8 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 TUNNEL_UNIT = 'dream-car-tunnel.service'
+FRONTEND_PORT = 5004
+BACKEND_PORT = 5005
 
 
 def git_command(repository):
@@ -46,24 +48,20 @@ def pull_sources():
         subprocess.run([*command, 'reset', '--hard', 'origin/main'], check=True, env=git_env)
 
 
-def find_pair(start, reserved=()):
-    for frontend in range(start, 65535):
-        backend = frontend + 1
-        if frontend in reserved or backend in reserved:
-            continue
-        sockets = []
-        try:
-            for port in (frontend, backend):
-                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                sockets.append(sock)
+def require_free_ports(ports, reserved=()):
+    busy = []
+    for port in ports:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            try:
                 sock.bind(('127.0.0.1', port))
-            return frontend, backend
-        except OSError:
-            continue
-        finally:
-            for sock in sockets:
-                sock.close()
-    raise RuntimeError('No available port pair found')
+            except OSError:
+                busy.append(port)
+                continue
+        if port in reserved:
+            busy.append(port)
+    if busy:
+        raise RuntimeError('Required port(s) busy: ' + ', '.join(map(str, busy))
+                           + '. Ports are fixed and no other port will be used.')
 
 
 def docker_reserved_ports():
@@ -131,11 +129,16 @@ def start_tunnel(frontend):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('base', type=int, nargs='?', default=5004,
-                        help='preferred frontend port (default: 5004)')
+    parser.add_argument('--frontend-port', type=int, default=FRONTEND_PORT,
+                        help=f'fixed frontend port (default: {FRONTEND_PORT})')
+    parser.add_argument('--backend-port', type=int, default=BACKEND_PORT,
+                        help=f'fixed api port (default: {BACKEND_PORT})')
     args = parser.parse_args()
-    if not 1 <= args.base <= 65534:
-        parser.error('base must be between 1 and 65534')
+    for port in (args.frontend_port, args.backend_port):
+        if not 1 <= port <= 65535:
+            parser.error('ports must be between 1 and 65535')
+    if args.frontend_port == args.backend_port:
+        parser.error('frontend and api ports must differ')
     if not (ROOT / '.env').is_file():
         raise RuntimeError('Configure the backend .env before starting Dream Car')
     os.chdir(ROOT)
@@ -145,7 +148,8 @@ def main():
     build_env = build_environment()
     subprocess.run(['docker', 'compose', 'build', 'migrate', 'api', 'frontend'], env=build_env, check=True)
     subprocess.run(['docker', 'compose', 'stop', 'frontend', 'api'], check=True)
-    frontend, backend = find_pair(args.base, docker_reserved_ports())
+    frontend, backend = args.frontend_port, args.backend_port
+    require_free_ports((frontend, backend), docker_reserved_ports())
     env = {**build_env, 'FRONTEND_PORT': str(frontend), 'BACKEND_PORT': str(backend)}
     subprocess.run(['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '180'], env=env, check=True)
     # Nginx resolves the API container address at startup; refresh after recreation.

@@ -11,26 +11,21 @@ spec.loader.exec_module(launcher)
 
 
 class PortTests(unittest.TestCase):
-    def test_pulls_both_repositories_as_their_owner(self):
+    def test_resets_both_repositories_to_origin_main_as_their_owner(self):
         with patch.object(launcher.Path, 'stat', return_value=SimpleNamespace(st_uid=1000)), \
                 patch.object(launcher.os, 'geteuid', return_value=0), \
                 patch.object(launcher.pwd, 'getpwuid', return_value=SimpleNamespace(pw_name='alex')), \
-                patch.object(launcher.subprocess, 'check_output', side_effect=['', '']), \
                 patch.object(launcher.subprocess, 'run') as run:
             launcher.pull_sources()
-            self.assertEqual([call.args[0] for call in run.call_args_list], [
-                ['runuser', '-u', 'alex', '--', 'git', '-C', str(repository), 'pull', '--ff-only']
-                for repository in [launcher.ROOT, launcher.ROOT.parent / 'dream-car-v2-front-end']
-            ])
-
-    def test_dirty_frontend_prevents_pulling_either_repository(self):
-        with patch.object(launcher.Path, 'stat', return_value=SimpleNamespace(st_uid=1000)), \
-                patch.object(launcher.os, 'geteuid', return_value=1000), \
-                patch.object(launcher.subprocess, 'check_output', side_effect=['', ' M src/app.tsx']), \
-                patch.object(launcher.subprocess, 'run') as run:
-            with self.assertRaisesRegex(RuntimeError, 'tracked local changes'):
-                launcher.pull_sources()
-            run.assert_not_called()
+            expected = []
+            for repository in [launcher.ROOT, launcher.ROOT.parent / 'dream-car-v2-front-end']:
+                git = ['runuser', '-u', 'alex', '--', 'git', '-C', str(repository)]
+                expected += [
+                    [*git, 'fetch', '--prune', 'origin'],
+                    [*git, 'checkout', '--force', '-B', 'main', 'origin/main'],
+                    [*git, 'reset', '--hard', 'origin/main'],
+                ]
+            self.assertEqual([call.args[0] for call in run.call_args_list], expected)
 
     def test_failed_pull_does_not_build_or_stop_the_app(self):
         with patch.object(launcher.sys, 'argv', ['start-dream-car.py']), \
@@ -42,32 +37,21 @@ class PortTests(unittest.TestCase):
                 launcher.main()
             run.assert_not_called()
 
-    def test_selects_preferred_free_pair(self):
+    def test_free_fixed_ports_pass(self):
         with patch.object(launcher.socket, 'socket'):
-            self.assertEqual(launcher.find_pair(5000), (5000, 5001))
+            launcher.require_free_ports((5004, 5005), set())
 
-    def test_skips_docker_reserved_backend(self):
+    def test_docker_reserved_port_fails_naming_it(self):
         with patch.object(launcher.socket, 'socket'):
-            self.assertEqual(launcher.find_pair(5000, {5000}), (5001, 5002))
-            self.assertEqual(launcher.find_pair(5000, {5001}), (5002, 5003))
+            with self.assertRaisesRegex(RuntimeError, r'busy: 5005\.'):
+                launcher.require_free_ports((5004, 5005), {5005})
 
-    def test_skips_pair_with_real_busy_socket(self):
+    def test_busy_socket_fails_naming_it(self):
         with socket.socket() as busy:
-            for port in range(20000, 40000, 1000):
-                try:
-                    busy.bind(('127.0.0.1', port))
-                    break
-                except OSError:
-                    continue
-            else:
-                self.fail('Unable to reserve a local test port')
-            chosen = launcher.find_pair(port)
-            self.assertGreaterEqual(chosen[0], port + 1)
-            self.assertEqual(chosen[1], chosen[0] + 1)
-
-    def test_reports_exhausted_range(self):
-        with self.assertRaisesRegex(RuntimeError, 'No available'):
-            launcher.find_pair(65534, {65535})
+            busy.bind(('127.0.0.1', 0))
+            port = busy.getsockname()[1]
+            with self.assertRaisesRegex(RuntimeError, f'busy: {port}'):
+                launcher.require_free_ports((port,))
 
     def test_reads_docker_nat_reservations(self):
         with patch.object(launcher.subprocess, 'check_output', side_effect=[
@@ -76,13 +60,13 @@ class PortTests(unittest.TestCase):
         ]):
             self.assertEqual(launcher.docker_reserved_ports(), {5000})
 
-    def test_startup_passes_selected_ports_to_compose(self):
+    def test_startup_passes_fixed_ports_to_compose(self):
         with patch.object(launcher.sys, 'argv', ['start-dream-car.py']), \
                 patch.object(launcher.Path, 'is_file', return_value=True), \
                 patch.object(launcher.os, 'chdir'), \
                 patch.object(launcher, 'pull_sources'), \
                 patch.object(launcher, 'docker_reserved_ports', return_value={5000}), \
-                patch.object(launcher, 'find_pair', return_value=(5001, 5002)) as select, \
+                patch.object(launcher, 'require_free_ports') as select, \
                 patch.object(launcher, 'start_tunnel') as tunnel, \
                 patch.object(launcher.subprocess, 'run') as run, \
                 patch('builtins.print'):
@@ -92,11 +76,25 @@ class PortTests(unittest.TestCase):
                 commands.index(['docker', 'compose', 'build', 'migrate', 'api', 'frontend']),
                 commands.index(['docker', 'compose', 'stop', 'frontend', 'api']),
             )
-            select.assert_called_once_with(5004, {5000})
+            select.assert_called_once_with((5004, 5005), {5000})
             up = next(call for call in run.call_args_list if call.args[0] == ['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '180'])
-            self.assertEqual(up.kwargs['env']['FRONTEND_PORT'], '5001')
-            self.assertEqual(up.kwargs['env']['BACKEND_PORT'], '5002')
+            self.assertEqual(up.kwargs['env']['FRONTEND_PORT'], '5004')
+            self.assertEqual(up.kwargs['env']['BACKEND_PORT'], '5005')
             tunnel.assert_not_called()
+
+    def test_busy_port_aborts_before_compose_up(self):
+        with patch.object(launcher.sys, 'argv', ['start-dream-car.py']), \
+                patch.object(launcher.Path, 'is_file', return_value=True), \
+                patch.object(launcher.os, 'chdir'), \
+                patch.object(launcher, 'pull_sources'), \
+                patch.object(launcher, 'build_environment', return_value={}), \
+                patch.object(launcher, 'docker_reserved_ports', return_value={5004}), \
+                patch.object(launcher.socket, 'socket'), \
+                patch.object(launcher.subprocess, 'run') as run:
+            with self.assertRaisesRegex(RuntimeError, 'busy: 5004'):
+                launcher.main()
+            self.assertNotIn(['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '180'],
+                             [call.args[0] for call in run.call_args_list])
 
     def test_build_receives_commits_and_utc_build_time(self):
         with patch.object(launcher.subprocess, 'check_output', side_effect=['abc1234\n', 'def5678\n']), \

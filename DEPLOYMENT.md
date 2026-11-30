@@ -73,9 +73,11 @@ Make it executable and run:
 
 This refuses tracked local edits, pulls both repositories with `git pull
 --ff-only` as their checkout owner, builds before stopping the running app,
-selects free ports starting at 5004/5005, applies the idempotent SQL schema,
+uses fixed host ports 5004 (frontend) and 5005 (api), applies the idempotent SQL schema,
 waits for database health, and starts its own Cloudflare tunnel. Push changes
-to GitHub first. Pushes alone do not trigger deployment.
+to GitHub first. If either port is busy after the project's own containers
+stop, the launcher exits with an error and never picks another port.
+Pushes alone do not trigger deployment.
 
 The launcher needs sudo and uses its own lock and tunnel service. Its transient
 tunnel must be started again after reboot; its public URL changes each launch.

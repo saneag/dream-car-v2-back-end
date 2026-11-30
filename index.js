@@ -1,7 +1,9 @@
 import cors from 'cors';
 import dotenv from 'dotenv';
 import express from 'express';
+import { randomUUID } from 'crypto';
 import fs from 'fs';
+import path from 'path';
 import { pool } from './db.js';
 import multer from 'multer';
 
@@ -41,14 +43,15 @@ const storage = multer.diskStorage({
         cb(null, 'uploads');
     },
     filename: (_, file, cb) => {
-        cb(null, file.originalname);
+        cb(null, `${randomUUID()}${path.extname(file.originalname).toLowerCase()}`);
     },
 });
 
 const upload = multer({ storage });
 
 app.use(express.json());
-app.use('/uploads', express.static('uploads'));
+// Uploaded names are random UUIDs, so a file's content never changes.
+app.use('/uploads', express.static('uploads', { maxAge: '1y', immutable: true }));
 
 app.post(
     '/auth/login',
@@ -66,7 +69,7 @@ app.get('/auth/me', checkAuth, UserController.getUser);
 
 app.post('/upload', checkAuth, upload.single('image'), (req, res) => {
     res.json({
-        url: `uploads/${req.file.originalname}`,
+        url: `uploads/${req.file.filename}`,
     });
 });
 

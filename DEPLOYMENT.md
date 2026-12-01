@@ -62,7 +62,7 @@ Install `~/bin/start-dream-car` with these contents:
 
 ```sh
 #!/usr/bin/env bash
-exec bash /home/alex/dream-car/dream-car-v2-back-end/scripts/start-dream-car.sh "$@"
+exec python3 /home/alex/dream-car/dream-car-v2-back-end/scripts/start-dream-car.py "$@"
 ```
 
 Make it executable and run:

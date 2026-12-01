@@ -29,6 +29,21 @@ class PortTests(unittest.TestCase):
                 launcher.require_free_ports((port,))
 
 
+class TimeWaitTests(unittest.TestCase):
+    def test_lingering_closed_connection_does_not_count_as_busy(self):
+        server = socket.socket()
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(('127.0.0.1', 0))
+        server.listen()
+        port = server.getsockname()[1]
+        client = socket.create_connection(('127.0.0.1', port))
+        connection, _ = server.accept()
+        connection.close()
+        client.close()
+        server.close()
+        launcher.require_free_ports((port,))
+
+
 class DeployTests(unittest.TestCase):
     def deploy(self, **overrides):
         patches = {

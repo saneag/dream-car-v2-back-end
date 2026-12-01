@@ -118,6 +118,8 @@ def busy_ports(ports, reserved=(), owned=()):
             busy.append(port)
             continue
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            # Ignore TIME_WAIT leftovers from the app we just stopped; a live listener still fails.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 sock.bind(('127.0.0.1', port))
             except OSError:

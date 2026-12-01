@@ -48,9 +48,11 @@ def pull_sources():
         subprocess.run([*command, 'reset', '--hard', 'origin/main'], check=True, env=git_env)
 
 
-def require_free_ports(ports, reserved=()):
+def require_free_ports(ports, reserved=(), owned=()):
     busy = []
     for port in ports:
+        if port in owned:
+            continue
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             try:
                 sock.bind(('127.0.0.1', port))
@@ -64,15 +66,40 @@ def require_free_ports(ports, reserved=()):
                            + '. Ports are fixed and no other port will be used.')
 
 
-def docker_reserved_ports():
-    # Docker can reserve ports through NAT even when no socket listener is visible.
-    ids = subprocess.check_output(['docker', 'ps', '-q'], text=True).split()
+def container_ports(ids):
     if not ids:
         return set()
     containers = json.loads(subprocess.check_output(['docker', 'inspect', *ids], text=True))
     return {int(binding['HostPort']) for container in containers
             for bindings in (container.get('NetworkSettings', {}).get('Ports') or {}).values()
             for binding in (bindings or []) if binding.get('HostPort')}
+
+
+def docker_reserved_ports():
+    # Docker can reserve ports through NAT even when no socket listener is visible.
+    return container_ports(subprocess.check_output(['docker', 'ps', '-q'], text=True).split())
+
+
+def own_ports():
+    ids = subprocess.check_output(['docker', 'compose', 'ps', '-q'], text=True).split()
+    return container_ports(ids)
+
+
+def wait_ports_released(ports, timeout=20):
+    deadline = time.time() + timeout
+    while True:
+        try:
+            require_free_ports(ports)
+            return
+        except RuntimeError:
+            if time.time() >= deadline:
+                raise
+            time.sleep(1)
+
+
+def restore_previous():
+    print('Restoring the previous Dream Car containers.', file=sys.stderr)
+    subprocess.run(['docker', 'compose', 'start', 'frontend', 'api'], check=False)
 
 
 def wait_tunnel_url(timeout=30):
@@ -147,13 +174,21 @@ def main():
     subprocess.run(['docker', 'compose', 'config', '--quiet'], check=True)
     build_env = build_environment()
     subprocess.run(['docker', 'compose', 'build', 'migrate', 'api', 'frontend'], env=build_env, check=True)
-    subprocess.run(['docker', 'compose', 'stop', 'frontend', 'api'], check=True)
     frontend, backend = args.frontend_port, args.backend_port
-    require_free_ports((frontend, backend), docker_reserved_ports())
+    ports = (frontend, backend)
+    # Abort while the old app is still running if another process holds a port.
+    owned = own_ports()
+    require_free_ports(ports, docker_reserved_ports() - owned, owned)
     env = {**build_env, 'FRONTEND_PORT': str(frontend), 'BACKEND_PORT': str(backend)}
-    subprocess.run(['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '180'], env=env, check=True)
-    # Nginx resolves the API container address at startup; refresh after recreation.
-    subprocess.run(['docker', 'compose', 'restart', 'frontend'], env=env, check=True)
+    subprocess.run(['docker', 'compose', 'stop', 'frontend', 'api'], check=True)
+    try:
+        wait_ports_released(ports)
+        subprocess.run(['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '180'], env=env, check=True)
+        # Nginx resolves the API container address at startup; refresh after recreation.
+        subprocess.run(['docker', 'compose', 'restart', 'frontend'], env=env, check=True)
+    except BaseException:
+        restore_previous()
+        raise
     # start_tunnel(frontend)  # Temporary quick tunnel; replaced by the named tunnel.
     print('Dream Car: https://dream-car.sanea.dev')
 

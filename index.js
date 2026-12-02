@@ -1,13 +1,11 @@
+import 'dotenv/config';
 import cors from 'cors';
-import dotenv from 'dotenv';
 import express from 'express';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { pool } from './db.js';
 import multer from 'multer';
-
-dotenv.config();
 
 import { CarsController, UserController } from './controllers/index.js';
 import { checkAuth, handleValidationErrors } from './utils/index.js';

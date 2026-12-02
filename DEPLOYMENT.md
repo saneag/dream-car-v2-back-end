@@ -22,7 +22,8 @@ Development access is limited to localhost and the LAN. Production credentials
 stay on the server in private files outside Git.
 
 Copy `.env.example` to `.env` and configure `DATABASE_URL` and a random
-`JWT_SECRET`. Containers use `host.docker.internal` to reach the host database;
+`JWT_SECRET`. Set `CORS_ORIGINS` (comma-separated)
+only for cross-origin development; production is same-origin through Nginx. Containers use `host.docker.internal` to reach the host database;
 Compose maps it to the host gateway. For development use the server's LAN address
 and the development database login. Never use the PostgreSQL administrator login.
 

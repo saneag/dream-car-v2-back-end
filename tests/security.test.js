@@ -39,3 +39,8 @@ test('responses carry security headers', async () => {
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(res.headers.get('x-powered-by'), null);
 });
+
+test('cross-origin requests get no CORS headers by default', async () => {
+    const res = await fetch(`${base}/health`, { headers: { origin: 'https://evil.example' } });
+    assert.equal(res.headers.get('access-control-allow-origin'), null);
+});

@@ -14,13 +14,15 @@ import { checkAuth, handleValidationErrors } from './utils/index.js';
 import { getVersion } from './utils/version.js';
 import {
     createCarValidation,
+    updateCarValidation,
     loginValidation,
     registerValidation,
 } from './validations.js';
 
 const app = express();
 
-app.use(cors());
+const corsOrigins = (process.env.CORS_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean);
+if (corsOrigins.length) app.use(cors({ origin: corsOrigins }));
 app.disable('x-powered-by');
 app.use((_, res, next) => {
     res.set({
@@ -95,6 +97,7 @@ app.post(
     '/cars',
     checkAuth,
     createCarValidation,
+    updateCarValidation,
     handleValidationErrors,
     CarsController.setCar
 );
@@ -102,6 +105,7 @@ app.delete('/cars/:id', checkAuth, CarsController.deleteCar);
 app.patch(
     '/cars/:id',
     checkAuth,
+    updateCarValidation,
     handleValidationErrors,
     CarsController.updateCar
 );

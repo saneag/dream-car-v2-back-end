@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { pool, newId } from '../db.js';
 
-const publicUser = ({ passwordHash: _hash, ...user }) => user;
+const publicUser = ({ passwordHash, ...user }) => user;
 const withToken = (user) => ({ ...publicUser(user),
     token: jwt.sign({ _id: user._id }, process.env.JWT_SECRET, { expiresIn: '30d' }) });
 

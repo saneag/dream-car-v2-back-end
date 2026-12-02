@@ -6,6 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "node index.js",
+    "lint": "eslint .",
+    "test": "node --test --test-concurrency=1 tests/*.test.js",
     "test:version": "node --test tests/version.test.js"
   },
   "keywords": [
@@ -26,6 +28,9 @@
     "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
     "mongodb": "^7.9.1"
   }
 }

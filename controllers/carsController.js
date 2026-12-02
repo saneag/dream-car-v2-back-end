@@ -14,7 +14,8 @@ export const getAll = async (req, res) => {
         const sort = ['brand', 'year', 'engine_power', 'price'].includes(req.query.sortBy) ? req.query.sortBy : 'brand';
         const direction = String(req.query.sortOrder) === '-1' ? 'DESC' : 'ASC';
         const search = String(req.query.search || '');
-        const { rows: [{ count }] } = await pool.query('SELECT count(*) FROM cars');
+        const { rows: [{ count }] } = await pool.query(
+            'SELECT count(*) FROM cars WHERE strpos(lower(brand),lower($1))>0 OR strpos(lower(model),lower($1))>0', [search]);
         const { rows: cars } = await pool.query(
             `SELECT * FROM cars WHERE strpos(lower(brand),lower($1))>0 OR strpos(lower(model),lower($1))>0 ORDER BY ${quote(sort)} ${direction}, _id ${direction} LIMIT $2 OFFSET $3`,
             [search, limit, limit * (page - 1)]);

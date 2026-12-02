@@ -21,6 +21,15 @@ import {
 const app = express();
 
 app.use(cors());
+app.disable('x-powered-by');
+app.use((_, res, next) => {
+    res.set({
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+        'Cross-Origin-Resource-Policy': 'cross-origin',
+    });
+    next();
+});
 
 app.get('/health', async (_, res) => {
     try {
@@ -47,7 +56,13 @@ const storage = multer.diskStorage({
     },
 });
 
-const upload = multer({ storage });
+const imageTypes = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
+const upload = multer({
+    storage,
+    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    fileFilter: (_, file, cb) =>
+        cb(null, imageTypes.has(path.extname(file.originalname).toLowerCase()) && file.mimetype.startsWith('image/')),
+});
 
 app.use(express.json());
 // Uploaded names are random UUIDs, so a file's content never changes.
@@ -68,6 +83,7 @@ app.post(
 app.get('/auth/me', checkAuth, UserController.getUser);
 
 app.post('/upload', checkAuth, upload.single('image'), (req, res) => {
+    if (!req.file) return res.status(400).json({ message: 'A valid image up to 5 MB is required' });
     res.json({
         url: `uploads/${req.file.filename}`,
     });
@@ -97,7 +113,7 @@ if (process.env.NODE_ENV !== 'test') app.listen(PORT, (err) => {
         return console.log(err);
     }
 
-    console.log('Server is listening on port 5000');
+    console.log(`Server is listening on port ${PORT}`);
 });
 
 export default app;

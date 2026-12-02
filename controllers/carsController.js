@@ -1,5 +1,12 @@
 import { pool, newId, carFields, quote } from '../db.js';
 
+const canModify = async (carId, userId) => {
+    const { rows: [row] } = await pool.query(
+        `SELECT c.added_by_id, u.role FROM cars c, users u WHERE c._id=$1 AND u._id=$2`, [carId, userId]);
+    if (!row) return null;
+    return row.role === 'admin' || row.added_by_id === userId;
+};
+
 export const getAll = async (req, res) => {
     try {
         const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 12));
@@ -43,6 +50,9 @@ export const setCar = async (req, res) => {
 
 export const updateCar = async (req, res) => {
     try {
+        const allowed = await canModify(req.params.id, req.userId);
+        if (allowed === false) return res.status(403).json({ message: 'Access denied' });
+        if (allowed === null) return res.status(404).json({ message: 'Car not found' });
         const fields = carFields.filter(field => !['added_by', 'added_by_id'].includes(field) && Object.hasOwn(req.body, field));
         if (!fields.length) return res.status(400).json({ message: 'No car fields supplied' });
         const result = await pool.query(
@@ -57,6 +67,9 @@ export const updateCar = async (req, res) => {
 
 export const deleteCar = async (req, res) => {
     try {
+        const allowed = await canModify(req.params.id, req.userId);
+        if (allowed === false) return res.status(403).json({ message: 'Access denied' });
+        if (allowed === null) return res.status(404).json({ message: 'Car not found' });
         const result = await pool.query('DELETE FROM cars WHERE _id=$1', [req.params.id]);
         if (!result.rowCount) return res.status(404).json({ message: 'Car not found' });
         res.json({ success: true });

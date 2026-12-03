@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import cors from 'cors';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -22,6 +23,18 @@ const app = express();
 const corsOrigins = (process.env.CORS_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean);
 if (corsOrigins.length) app.use(cors({ origin: corsOrigins }));
 app.disable('x-powered-by');
+// Set TRUST_PROXY to the number of reverse proxies in front of the API so limits see the real client address.
+if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
+const rateLimitValue = Number(process.env.RATE_LIMIT);
+app.use(
+    rateLimit({
+        windowMs: 15 * 60 * 1000,
+        limit: Number.isFinite(rateLimitValue) && rateLimitValue > 0 ? rateLimitValue : 600,
+        standardHeaders: 'draft-7',
+        legacyHeaders: false,
+        message: { message: 'Too many requests. Please wait a few minutes and try again.' },
+    })
+);
 app.use((_, res, next) => {
     res.set({
         'X-Content-Type-Options': 'nosniff',

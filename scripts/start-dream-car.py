@@ -22,7 +22,8 @@ REPOS = [ROOT, ROOT.parent / 'dream-car-v2-front-end']
 ENV_FILE = ROOT / '.env'
 COMPOSE_ARGS = []
 BUILD = ['migrate', 'api', 'frontend']
-SERVICES = ['frontend', 'api']
+MIGRATE = 'migrate'
+SERVICES = ['api', 'frontend']  # Replaced one at a time, in this order.
 PORTS = {'FRONTEND_PORT': 5004, 'BACKEND_PORT': 5005}
 HEALTH_URL = None
 
@@ -43,8 +44,7 @@ def before_stop(env):
 
 
 def after_up(env):
-    # Nginx resolves the API container address at startup; refresh after recreation.
-    compose('restart', 'frontend', env=env)
+    pass
 
 
 def after_stop():
@@ -160,6 +160,78 @@ def restore_previous():
     subprocess.run(['docker', 'compose', *COMPOSE_ARGS, 'start', *SERVICES], cwd=ROOT, check=False)
 
 
+def edge_running():
+    return bool(compose('ps', '-q', 'edge', capture=True).strip())
+
+
+def container_state(container):
+    state = json.loads(subprocess.check_output(['docker', 'inspect', container], text=True))[0]['State']
+    if not state['Running']:
+        return 'exited'
+    return state.get('Health', {}).get('Status', 'running')
+
+
+def wait_container(container, timeout=180):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = container_state(container)
+        if status == 'healthy':
+            return
+        if status == 'running':
+            # No healthcheck: require the container to stay up for a few seconds.
+            time.sleep(5)
+            if container_state(container) == 'running':
+                return
+        elif status != 'starting':
+            raise RuntimeError(f'New container {container[:12]} is {status}')
+        time.sleep(2)
+    raise RuntimeError(f'New container {container[:12]} did not become healthy')
+
+
+def roll(service, env):
+    """Start the new version next to the old one, then remove the old one."""
+    def ids():
+        return compose('ps', '-a', '-q', service, capture=True, env=env).split()
+    old = ids()
+    compose('up', '-d', '--no-deps', '--no-recreate', '--scale', f'{service}={len(old) + 1}', service, env=env)
+    new = [container for container in ids() if container not in old]
+    try:
+        for container in new:
+            wait_container(container)
+    except BaseException:
+        subprocess.run(['docker', 'rm', '-f', *new], check=False)
+        raise
+    if old:
+        time.sleep(3)  # The edge proxy re-resolves DNS every 2 seconds.
+        subprocess.run(['docker', 'stop', '--time', '20', *old], check=False)
+        subprocess.run(['docker', 'rm', *old], check=False)
+
+
+def rolling_deploy(env):
+    # The old containers keep serving until each replacement is healthy.
+    if MIGRATE:
+        compose('run', '--rm', MIGRATE, env=env)
+    for service in SERVICES:
+        roll(service, env)
+    subprocess.run(['docker', 'compose', *COMPOSE_ARGS, 'exec', '-T', 'edge', 'nginx', '-s', 'reload'],
+                   cwd=ROOT, env=env, check=False)
+    subprocess.run(['docker', 'image', 'prune', '-f'], check=False)
+
+
+def stop_start_deploy(env, ports):
+    # One-time switch to the edge proxy: the old containers still publish the fixed ports.
+    owned = own_ports()
+    require_free_ports(ports.values(), docker_reserved_ports() - owned, owned)
+    compose('stop', *SERVICES)
+    try:
+        wait_ports_released(ports.values())
+        compose('up', '-d', '--wait', '--wait-timeout', '180', env=env)
+    except BaseException:
+        restore_previous()
+        raise
+    subprocess.run(['docker', 'image', 'prune', '-f'], check=False)
+
+
 def deploy():
     if not ENV_FILE.is_file():
         raise RuntimeError(f'Configure {ENV_FILE.name} before starting {NAME}')
@@ -168,23 +240,17 @@ def deploy():
     prepare_env(ports)
     build_env = build_environment()
     env = {**build_env, **{key: str(port) for key, port in ports.items()}}
-    # Validate and build before stopping the current application.
+    # Validate and build while the current application keeps running.
     compose('config', '--quiet', env=env)
     compose('build', *BUILD, env=env)
     before_stop(env)
-    # Abort with the old app still running if another process holds a port.
-    owned = own_ports()
-    require_free_ports(ports.values(), docker_reserved_ports() - owned, owned)
-    compose('stop', *SERVICES)
-    try:
-        wait_ports_released(ports.values())
-        compose('up', '-d', '--wait', '--wait-timeout', '180', env=env)
-        after_up(env)
-        if HEALTH_URL:
-            wait_health(HEALTH_URL.format(**ports))
-    except BaseException:
-        restore_previous()
-        raise
+    if edge_running():
+        rolling_deploy(env)
+    else:
+        stop_start_deploy(env, ports)
+    after_up(env)
+    if HEALTH_URL:
+        wait_health(HEALTH_URL.format(**ports))
     print(f'{NAME}: {PUBLIC_URL}')
 
 

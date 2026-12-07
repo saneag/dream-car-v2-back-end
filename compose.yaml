@@ -26,8 +26,6 @@ services:
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       - uploads_data:/app/uploads
-    ports:
-      - "127.0.0.1:${BACKEND_PORT:-5005}:5000"
     networks:
       home-apps:
         aliases: [dream-car-api]
@@ -46,8 +44,28 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:80/"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+    networks:
+      home-apps:
+        aliases: [dream-car-frontend]
+  edge:
+    image: nginx:stable-alpine
+    restart: unless-stopped
     ports:
-      - "127.0.0.1:${FRONTEND_PORT:-5004}:80"
+      - "127.0.0.1:${FRONTEND_PORT:-5004}:8080"
+      - "127.0.0.1:${BACKEND_PORT:-5005}:8081"
+    volumes:
+      - ./deploy/edge:/etc/nginx/conf.d:ro
+    read_only: true
+    tmpfs: [/tmp, /var/cache/nginx, /var/run]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 32m
     networks: [home-apps]
 volumes:
   uploads_data:
